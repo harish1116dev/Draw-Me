@@ -1,0 +1,30 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+*.tsbuildinfo
+
+# generated on install (copied from node_modules by scripts/copy-wasm.mjs)
+public/mediapipe-wasm/
+
+# secrets / local env (set these in the Vercel dashboard instead)
+.env
+.env.*
+!.env.example
+
+# Vercel / Supabase local state
+.vercel/
+supabase/.temp/
+supabase/.branches/
+
+# personal reference photos (not part of the app)
+Refferences/
+
+# logs & OS / editor junk
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
