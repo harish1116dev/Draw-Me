@@ -28,3 +28,6 @@ npm-debug.log*
 Thumbs.db
 .vscode/
 .idea/
+
+# original creator photo (the app uses public/creator.webp)
+the lone wolf image.jpeg
