@@ -14,6 +14,8 @@ export interface VideoRequest {
   drawing: Drawing;
   /** How long the live animation takes at 1x; the video is sped up to stay under a minute. */
   liveSeconds: number;
+  /** Site address printed under the caption, e.g. "drawme.vercel.app". */
+  site: string;
 }
 
 export type VideoMessage =
@@ -39,7 +41,7 @@ self.onmessage = async (e: MessageEvent<VideoRequest>) => {
   }
 };
 
-async function render({ drawing, liveSeconds }: VideoRequest): Promise<ArrayBuffer> {
+async function render({ drawing, liveSeconds, site }: VideoRequest): Promise<ArrayBuffer> {
   if (typeof OffscreenCanvas === 'undefined' || typeof VideoEncoder === 'undefined') throw new Error('unsupported');
 
   // Vertical 9:16 for Stories/Reels; fall back to 720p if the device can't encode 1080p.
@@ -52,8 +54,9 @@ async function render({ drawing, liveSeconds }: VideoRequest): Promise<ArrayBuff
   }
   if (!codec) throw new Error('unsupported');
 
-  // Fit the drawing in the frame, leaving room for a small caption at the bottom.
-  const padX = W * 0.06, padTop = H * 0.08, padBottom = H * 0.11;
+  // Fit the drawing in Instagram's Story "safe zone": the top ~11% is covered by the profile
+  // header and the bottom ~18% by the reply bar, so the caption sits just above that bar.
+  const padX = W * 0.06, padTop = H * 0.11, padBottom = H * 0.3;
   const fit = Math.min((W - padX * 2) / drawing.width, (H - padTop - padBottom) / drawing.height);
   const dw = Math.round(drawing.width * fit), dh = Math.round(drawing.height * fit);
   const ox = Math.round((W - dw) / 2), oy = Math.round(padTop + (H - padTop - padBottom - dh) / 2);
@@ -72,10 +75,17 @@ async function render({ drawing, liveSeconds }: VideoRequest): Promise<ArrayBuff
       const [x, y] = plot.tip();
       drawPencil(ctx, ox + x, oy + y, unit * 1.4);
     }
-    ctx.fillStyle = 'rgba(38,35,31,0.55)';
-    ctx.font = `600 ${Math.round(H * 0.022)}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
+    // Caption + the site address (videos can't hold clickable links; this tells viewers where to go).
+    const font = 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('✏️ drawn with Draw Me', W / 2, H - padBottom * 0.45);
+    ctx.fillStyle = 'rgba(38,35,31,0.55)';
+    ctx.font = `600 ${Math.round(H * 0.02)}px ${font}`;
+    ctx.fillText('✏️ drawn with Draw Me', W / 2, H - padBottom * 0.8);
+    if (site) {
+      ctx.fillStyle = '#b8741a';
+      ctx.font = `700 ${Math.round(H * 0.024)}px ${font}`;
+      ctx.fillText(`Draw yours → ${site}`, W / 2, H - padBottom * 0.67);
+    }
   };
 
   const target = new BufferTarget();

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import Studio from './pages/Studio';
 import { trackVisit } from './lib/track';
+import InAppBanner from './components/InAppBanner';
 
 export default function App() {
   useEffect(() => {
@@ -14,6 +15,7 @@ export default function App() {
           ✏️ Draw <em>Me</em>
         </h1>
       </header>
+      <InAppBanner />
       <main>
         <Studio />
       </main>

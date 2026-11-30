@@ -7,7 +7,12 @@ export interface VideoJob {
 }
 
 /** Render the drawing animation to a vertical MP4 (< 60 s) in a background worker. */
-export function renderVideo(drawing: Drawing, liveSeconds: number, onProgress: (p: number) => void): VideoJob {
+export function renderVideo(
+  drawing: Drawing,
+  liveSeconds: number,
+  site: string,
+  onProgress: (p: number) => void,
+): VideoJob {
   const worker = new Worker(new URL('./videoWorker.ts', import.meta.url), { type: 'module' });
   const promise = new Promise<Blob>((resolve, reject) => {
     worker.onmessage = (e: MessageEvent<VideoMessage>) => {
@@ -26,7 +31,7 @@ export function renderVideo(drawing: Drawing, liveSeconds: number, onProgress: (
       worker.terminate();
     };
   });
-  const req: VideoRequest = { drawing, liveSeconds };
+  const req: VideoRequest = { drawing, liveSeconds, site };
   worker.postMessage(req);
   return { promise, cancel: () => worker.terminate() };
 }

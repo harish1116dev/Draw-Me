@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pen, renderVideo, type Drawing } from '../engine';
+import { inAppName, siteHost, siteUrl } from '../lib/inapp';
 
 const SPEEDS = [1, 1.5, 2]; // max 2x, and no skipping
 
@@ -25,6 +26,18 @@ export default function DrawView({ drawing, durationSec }: Props) {
   const [finished, setFinished] = useState(false);
   const [video, setVideo] = useState<VideoState>({ status: 'rendering', progress: 0 });
   const [shareMsg, setShareMsg] = useState<string | null>(null);
+  const [tip, setTip] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(siteUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      setShareMsg(`Copy this link: ${siteUrl}`);
+    }
+  };
 
   // Live animation.
   useEffect(() => {
@@ -61,7 +74,7 @@ export default function DrawView({ drawing, durationSec }: Props) {
   // Story video, rendered in the background while the user watches.
   useEffect(() => {
     setVideo({ status: 'rendering', progress: 0 });
-    const job = renderVideo(drawing, durationSec, (p) => setVideo({ status: 'rendering', progress: p }));
+    const job = renderVideo(drawing, durationSec, siteHost, (p) => setVideo({ status: 'rendering', progress: p }));
     let url: string | null = null;
     job.promise
       .then((blob) => {
@@ -94,17 +107,49 @@ export default function DrawView({ drawing, durationSec }: Props) {
     canvasRef.current!.toBlob((b) => b && download(URL.createObjectURL(b), 'draw-me.png'), 'image/png');
   };
 
-  const canShareFiles =
-    video.status === 'ready' && typeof navigator.canShare === 'function' && navigator.canShare({ files: [video.file] });
+  // Prepare the finished picture as soon as drawing ends, so sharing it needs no waiting
+  // inside the tap (iPhone Safari only allows sharing directly in the tap).
+  const pictureRef = useRef<File | null>(null);
+  useEffect(() => {
+    if (!finished) return;
+    canvasRef.current?.toBlob((b) => {
+      if (b) pictureRef.current = new File([b], 'draw-me.png', { type: 'image/png' });
+    }, 'image/png');
+  }, [finished]);
 
-  const share = async () => {
-    if (video.status !== 'ready') return;
+  const canShare = (file: File) =>
+    typeof navigator.share === 'function' &&
+    (typeof navigator.canShare !== 'function' || navigator.canShare({ files: [file] }));
+
+  /**
+   * One tap to Instagram: opens the phone's share sheet (pick Instagram → Story).
+   * Shares the video when it's ready, the picture if this phone can't make the video,
+   * and falls back to saving the file when the browser can't share files at all.
+   */
+  const shareToInstagram = async () => {
     setShareMsg(null);
+    setTip(null);
+    const file = video.status === 'ready' ? video.file : pictureRef.current;
+    if (!file) return;
+    if (inAppName && !canShare(file)) {
+      // In-app browsers can't download files either, so don't pretend it was saved.
+      setShareMsg(`${inAppName}'s browser can't share or save videos. Open Draw Me in your browser (see the top of the page) and draw again.`);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (!canShare(file)) {
+      download(URL.createObjectURL(file), file.name);
+      setShareMsg('Saved to your phone. Open Instagram → Your story → pick it from your gallery.');
+      return;
+    }
     try {
       // Files only: adding text/title makes Instagram ignore the video on some phones.
-      await navigator.share({ files: [video.file] });
+      await navigator.share({ files: [file] });
+      setTip('In Instagram, add a Link sticker and paste the link so friends can tap through to Draw Me. (Use “Copy link” below.)');
     } catch (e) {
-      if ((e as Error).name !== 'AbortError') setShareMsg('Sharing failed. Save the video and post it from Instagram.');
+      if ((e as Error).name === 'AbortError') return; // user closed the share sheet
+      download(URL.createObjectURL(file), file.name);
+      setShareMsg('Sharing didn’t open, so it’s saved instead. Open Instagram → Your story → pick it from your gallery.');
     }
   };
 
@@ -125,28 +170,25 @@ export default function DrawView({ drawing, durationSec }: Props) {
         </div>
       ) : (
         <div className="stack full">
-          {video.status === 'rendering' && (
-            <button className="primary big-btn" disabled>
-              🎬 Making your video… {Math.round(video.progress * 100)}%
-            </button>
-          )}
-          {video.status === 'ready' && canShareFiles && (
-            <button className="insta big-btn" onClick={share}>
-              Share to Instagram Story
-            </button>
-          )}
+          <button className="insta big-btn" onClick={shareToInstagram} disabled={video.status === 'rendering'}>
+            {video.status === 'rendering'
+              ? `Preparing your Story… ${Math.round(video.progress * 100)}%`
+              : 'Share to Instagram Story'}
+          </button>
           <div className="controls">
-            {video.status === 'ready' && (
-              <button className={canShareFiles ? '' : 'primary'} onClick={() => download(video.url, 'draw-me.mp4')}>
+            {!inAppName && video.status === 'ready' && (
+              <button onClick={() => download(video.url, 'draw-me.mp4')}>
                 ⬇ Save video
               </button>
             )}
-            <button onClick={downloadPng}>🖼️ Save picture</button>
+            {!inAppName && <button onClick={downloadPng}>🖼️ Save picture</button>}
+            <button onClick={copyLink}>{copied ? '✓ Link copied' : '🔗 Copy link'}</button>
           </div>
+          {tip && <p className="tip small">{tip}</p>}
           {video.status === 'unsupported' && (
-            <p className="muted small">Video isn't supported in this browser. Update Chrome/Safari to get the video.</p>
+            <p className="muted small">This browser can't make the video, so the picture is shared instead.</p>
           )}
-          {video.status === 'error' && <p className="warn small">Couldn't make the video this time.</p>}
+          {video.status === 'error' && <p className="warn small">Couldn't make the video this time, so the picture is shared instead.</p>}
           {shareMsg && <p className="warn small">{shareMsg}</p>}
         </div>
       )}
