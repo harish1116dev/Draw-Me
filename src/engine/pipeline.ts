@@ -13,7 +13,7 @@ export function buildDrawing(input: PipelineInput, progress: (stage: string) => 
   const N = w * h;
 
   // ---- 1. Person mask ------------------------------------------------------
-  progress('Finding people');
+  progress('Outlining the subject');
   let mask: Uint8Array = new Uint8Array(N);
   for (let i = 0; i < N; i++) mask[i] = category[i] > 0 ? 1 : 0;
   mask = morph(morph(mask, w, h, 1, true), w, h, 1, false); // close small holes
@@ -25,7 +25,7 @@ export function buildDrawing(input: PipelineInput, progress: (stage: string) => 
   mask = removeSmallComponents(mask, w, h, Math.max(200, N * 0.004));
   let area = 0;
   for (let i = 0; i < N; i++) area += mask[i];
-  if (area === 0) throw new Error('No person found in this photo. Try one where people are clearly visible.');
+  if (area === 0) throw new Error("Couldn't find a subject in this photo. Try one with a clear main subject.");
   const inner = morph(mask, w, h, 2, false);
 
   // ---- 2. Tone, contrast-stretched to the person only ----------------------

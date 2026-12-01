@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { decodePhoto } from './decode';
 import type { Effort } from '../engine';
 
 const KEY = 'drawme.visitor';
@@ -27,8 +28,8 @@ export async function trackVisit() {
   if (error) console.warn('track_visit failed', error.message);
 }
 
-/** Upload the (already compressed) photo and log which effort was used. */
-export async function uploadPhoto(photo: Blob, effort: Effort) {
+/** Upload the (already compressed) photo and log which effort (or Remove BG) was used. */
+export async function uploadPhoto(photo: Blob, effort: Effort | 'removebg') {
   if (!supabase) return;
   const visitor = visitorId();
   const id = uuid();
@@ -45,14 +46,19 @@ export async function uploadPhoto(photo: Blob, effort: Effort) {
   if (error) throw error;
 }
 
-/** Shrink a photo to <= maxEdge px JPEG (phone photos are often 4-12 MB). */
+/**
+ * Shrink a photo to <= maxEdge px JPEG (phone photos are often 4-12 MB). Accepts anything
+ * decodePhoto can open (HEIC, huge photos...), so the result is always a plain JPEG.
+ */
 export async function compressImage(file: Blob, maxEdge = 1280, quality = 0.82): Promise<Blob> {
-  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const { bitmap: bmp } = await decodePhoto(file, maxEdge * maxEdge);
   const s = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas');
-  c.width = Math.round(bmp.width * s);
-  c.height = Math.round(bmp.height * s);
-  c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+  c.width = Math.max(1, Math.round(bmp.width * s));
+  c.height = Math.max(1, Math.round(bmp.height * s));
+  const ctx = c.getContext('2d')!;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bmp, 0, 0, c.width, c.height);
   bmp.close();
   return new Promise((res, rej) =>
     c.toBlob((b) => (b ? res(b) : rej(new Error('Could not encode image'))), 'image/jpeg', quality),

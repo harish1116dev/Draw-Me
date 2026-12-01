@@ -12,7 +12,7 @@ export async function makeDrawing(
   photo: Blob,
   effort: Effort,
   seed: number,
-  onStage: (s: string) => void,
+  onStage: (s: string, fraction?: number) => void,
 ): Promise<Drawing> {
   const input = await prepareInput(photo, effort, seed, onStage);
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
@@ -31,3 +31,4 @@ export async function makeDrawing(
     worker.terminate();
   }
 }
+export { removeBackground, warmUpBackgroundRemover, type CutoutResult } from './bgremove';

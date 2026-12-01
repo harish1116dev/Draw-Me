@@ -7,6 +7,19 @@ export default defineConfig(({ command }) => ({
   plugins: [react(), ...(command === 'serve' ? [basicSsl()] : [])],
   worker: { format: 'es' },
   // Pre-bundle deps used inside workers so the dev server never serves them stale.
-  optimizeDeps: { include: ['mediabunny', '@mediapipe/tasks-vision', '@supabase/supabase-js'] },
-  server: { host: true, port: 5173 },
+  optimizeDeps: {
+    include: ['mediabunny', '@mediapipe/tasks-vision', '@supabase/supabase-js'],
+    // ONNX Runtime finds its .wasm next to its own module (import.meta.url); pre-bundling breaks that.
+    exclude: ['onnxruntime-web'],
+  },
+  // Cross-origin isolation lets the CPU background remover use several threads (same headers
+  // as vercel.json). "credentialless" keeps cross-origin model downloads working.
+  server: {
+    host: true,
+    port: 5173,
+    headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' },
+  },
+  preview: {
+    headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'credentialless' },
+  },
 }));
