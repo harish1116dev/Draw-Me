@@ -1,6 +1,7 @@
 import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmark } from '@mediapipe/tasks-vision';
 import { PRESETS } from './presets';
 import type { Effort, PipelineInput } from './types';
+import { salientMask, warmUpSalient } from './salient';
 
 const WASM_PATH = '/mediapipe-wasm';
 const MODELS = {
@@ -61,6 +62,7 @@ export function warmUp(effort: Effort) {
   const p = PRESETS[effort];
   void getSegmenter(p.regionLines ? 'multiclass' : 'selfie').catch(() => {});
   if (p.faceLandmarks) void getFaceLandmarker().catch(() => {});
+  warmUpSalient();
 }
 
 /** Decode, resize, segment and find faces. Returns what the worker needs. */
@@ -88,6 +90,10 @@ export async function prepareInput(
   for (let i = 0, j = 0; j < gray.length; i += 4, j++) {
     gray[j] = (0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2]) / 255;
   }
+
+  // Subject detector (any subject: costumes, props, objects) runs in its own worker while
+  // MediaPipe finds the people. Optional: null means "use MediaPipe only".
+  const subjectPromise = salientMask(canvas).catch(() => null);
 
   onStage('Loading AI model (first time takes a moment)');
   const kind = P.regionLines ? 'multiclass' : 'selfie';
@@ -122,6 +128,10 @@ export async function prepareInput(
   } finally {
     result.close();
   }
+
+  onStage('Finding the subject');
+  const subject = await subjectPromise;
+  if (subject) addSubject(category, subject, w, h);
 
   let faceLines: number[][] = [];
   if (P.faceLandmarks) {
@@ -201,3 +211,110 @@ function chainConnections(conns: { start: number; end: number }[]): number[][] {
 }
 
 const round1 = (v: number) => Math.round(v * 10) / 10;
+
+/**
+ * Merge the subject detector's mask into MediaPipe's person labels.
+ * - Photo with people: drop people in the background that aren't part of the main subject
+ *   (passers-by in a crowd), then add every subject region that touches a person, so costumes, armour,
+ *   capes, hats and held props are drawn completely (MediaPipe alone leaves holes there),
+ *   while unrelated background objects stay out.
+ * - Photo without people: the subject regions are what gets drawn (objects, pets...).
+ * Added pixels get the "clothes" label, so they form one plain region.
+ */
+function addSubject(category: Uint8Array, prob: Float32Array, w: number, h: number) {
+  const N = w * h;
+  let person = 0;
+  for (let i = 0; i < N; i++) if (category[i]) person++;
+  const hasPerson = person > N * 0.01;
+  // Objects often have weak, low-contrast parts (a plain white teapot body), so accept lower
+  // confidence when there's no person; with a person the person mask anchors everything.
+  const thr = hasPerson ? 0.5 : 0.25;
+  if (hasPerson) dropBackgroundPeople(category, prob, w, h);
+
+  const label = new Int32Array(N).fill(-1);
+  const areas: number[] = [];
+  const touches: boolean[] = [];
+  const stack: number[] = [];
+  for (let s0 = 0; s0 < N; s0++) {
+    if (label[s0] !== -1 || prob[s0] < thr) continue;
+    const id = areas.length;
+    let area = 0, touch = false;
+    label[s0] = id;
+    stack.push(s0);
+    while (stack.length) {
+      const i = stack.pop()!;
+      area++;
+      if (category[i]) touch = true;
+      const x = i % w;
+      const push = (j: number) => {
+        if (label[j] === -1 && prob[j] >= thr) {
+          label[j] = id;
+          stack.push(j);
+        }
+      };
+      if (x > 0) push(i - 1);
+      if (x < w - 1) push(i + 1);
+      if (i >= w) push(i - w);
+      if (i < N - w) push(i + w);
+    }
+    areas.push(area);
+    touches.push(touch);
+  }
+  if (!areas.length) return;
+  const largest = Math.max(...areas);
+  const keep = areas.map((a, k) => (hasPerson ? touches[k] : a >= largest * 0.05));
+  for (let i = 0; i < N; i++) if (label[i] !== -1 && keep[label[i]] && !category[i]) category[i] = 4;
+}
+
+/**
+ * Remove MediaPipe person regions that the subject detector doesn't see as part of the main
+ * subject (e.g. passers-by behind a cosplayer). A region stays if at least 35% of it is
+ * subject; group photos keep everyone, since all of them are the subject there.
+ * If that would remove every person (detector unsure), nothing is removed.
+ */
+function dropBackgroundPeople(category: Uint8Array, prob: Float32Array, w: number, h: number) {
+  const N = w * h;
+  const label = new Int32Array(N).fill(-1);
+  const area: number[] = [];
+  const inSubject: number[] = [];
+  const stack: number[] = [];
+  for (let s0 = 0; s0 < N; s0++) {
+    if (!category[s0] || label[s0] !== -1) continue;
+    const id = area.length;
+    let a = 0, inside = 0;
+    label[s0] = id;
+    stack.push(s0);
+    while (stack.length) {
+      const i = stack.pop()!;
+      a++;
+      if (prob[i] >= 0.5) inside++;
+      const x = i % w;
+      const push = (j: number) => {
+        if (label[j] === -1 && category[j]) {
+          label[j] = id;
+          stack.push(j);
+        }
+      };
+      if (x > 0) push(i - 1);
+      if (x < w - 1) push(i + 1);
+      if (i >= w) push(i - w);
+      if (i < N - w) push(i + w);
+    }
+    area.push(a);
+    inSubject.push(inside);
+  }
+  const keep = area.map((a, k) => inSubject[k] >= a * 0.35);
+  if (!keep.some(Boolean)) return;
+  let kept = 0, dropped = 0;
+  for (let i = 0; i < N; i++) {
+    if (label[i] === -1) continue;
+    if (!keep[label[i]]) category[i] = 0;
+    // People standing right next to the subject merge into one region; drop the pixels the
+    // detector is very sure are background, unless that would remove most of the person mask.
+    else if (prob[i] < 0.12) dropped++;
+    else kept++;
+  }
+  if (dropped < kept * 0.5) {
+    for (let i = 0; i < N; i++) if (label[i] !== -1 && keep[label[i]] && prob[i] < 0.12) category[i] = 0;
+  }
+}

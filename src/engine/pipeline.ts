@@ -13,7 +13,7 @@ export function buildDrawing(input: PipelineInput, progress: (stage: string) => 
   const N = w * h;
 
   // ---- 1. Person mask ------------------------------------------------------
-  progress('Finding people');
+  progress('Outlining the subject');
   let mask: Uint8Array = new Uint8Array(N);
   for (let i = 0; i < N; i++) mask[i] = category[i] > 0 ? 1 : 0;
   mask = morph(morph(mask, w, h, 1, true), w, h, 1, false); // close small holes
@@ -25,7 +25,10 @@ export function buildDrawing(input: PipelineInput, progress: (stage: string) => 
   mask = removeSmallComponents(mask, w, h, Math.max(200, N * 0.004));
   let area = 0;
   for (let i = 0; i < N; i++) area += mask[i];
-  if (area === 0) throw new Error('No person found in this photo. Try one where people are clearly visible.');
+  if (area === 0) throw new Error("Couldn't find anyone or anything to draw in this photo. Try one with a clear main subject.");
+  // Small holes fully inside the subject are segmentation misses (patches on suits, shiny
+  // armour, logos): fill them. Bigger gaps, like between an arm and the body, stay open.
+  area += fillSmallHoles(mask, w, h, area * 0.015);
   const inner = morph(mask, w, h, 2, false);
 
   // ---- 2. Tone, contrast-stretched to the person only ----------------------
@@ -127,3 +130,40 @@ function percentile(hist: Uint32Array, total: number, p: number): number {
 }
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+/** Fill background regions that don't touch the image border and are smaller than maxArea. Returns pixels filled. */
+function fillSmallHoles(mask: Uint8Array, w: number, h: number, maxArea: number): number {
+  const N = w * h;
+  const seen = new Uint8Array(N);
+  const stack: number[] = [];
+  const region: number[] = [];
+  let filled = 0;
+  for (let s0 = 0; s0 < N; s0++) {
+    if (mask[s0] || seen[s0]) continue;
+    seen[s0] = 1;
+    stack.push(s0);
+    region.length = 0;
+    let border = false;
+    while (stack.length) {
+      const i = stack.pop()!;
+      region.push(i);
+      const x = i % w, y = (i - x) / w;
+      if (x === 0 || y === 0 || x === w - 1 || y === h - 1) border = true;
+      const visit = (j: number) => {
+        if (!mask[j] && !seen[j]) {
+          seen[j] = 1;
+          stack.push(j);
+        }
+      };
+      if (x > 0) visit(i - 1);
+      if (x < w - 1) visit(i + 1);
+      if (y > 0) visit(i - w);
+      if (y < h - 1) visit(i + w);
+    }
+    if (!border && region.length <= maxArea) {
+      for (const i of region) mask[i] = 1;
+      filled += region.length;
+    }
+  }
+  return filled;
+}

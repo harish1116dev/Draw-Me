@@ -21,6 +21,8 @@ photo ─► resize ─► MediaPipe segmenter (person mask + hair/face/clothes 
 
 | File | Role |
 |---|---|
+| `src/engine/salient/` | U²-Net-P subject detector (4.6 MB, Apache-2.0, `public/models/u2netp.onnx`), single-threaded ONNX Runtime in a worker. Adds costumes/props to people and lets objects be drawn; optional, falls back to MediaPipe |
+| `src/lib/decode.ts` | Opens any phone photo: HEIC/HEIF (libheif, loaded only when needed), huge photos, EXIF rotation |
 | `src/engine/segment.ts` | Loads MediaPipe models, builds the worker input |
 | `src/engine/pipeline.ts` | Pixels in, ordered strokes out (runs in `worker.ts`) |
 | `src/engine/presets.ts` | All the Fast/Medium/Perfect tuning knobs |

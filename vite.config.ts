@@ -7,6 +7,10 @@ export default defineConfig(({ command }) => ({
   plugins: [react(), ...(command === 'serve' ? [basicSsl()] : [])],
   worker: { format: 'es' },
   // Pre-bundle deps used inside workers so the dev server never serves them stale.
-  optimizeDeps: { include: ['mediabunny', '@mediapipe/tasks-vision', '@supabase/supabase-js'] },
+  optimizeDeps: {
+    include: ['mediabunny', '@mediapipe/tasks-vision', '@supabase/supabase-js'],
+    // ONNX Runtime finds its .wasm next to its own module (import.meta.url); pre-bundling breaks that.
+    exclude: ['onnxruntime-web'],
+  },
   server: { host: true, port: 5173 },
 }));
