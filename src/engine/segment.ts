@@ -1,7 +1,6 @@
 import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmark } from '@mediapipe/tasks-vision';
 import { PRESETS } from './presets';
 import type { Effort, PipelineInput } from './types';
-import { subjectMask } from './bgremove';
 
 const WASM_PATH = '/mediapipe-wasm';
 const MODELS = {
@@ -60,7 +59,7 @@ function getFaceLandmarker() {
 /** Start downloading models in the background so the first drawing starts faster. */
 export function warmUp(effort: Effort) {
   const p = PRESETS[effort];
-  if (!p.portrait) void getSegmenter(p.regionLines ? 'multiclass' : 'selfie').catch(() => {});
+  void getSegmenter(p.regionLines ? 'multiclass' : 'selfie').catch(() => {});
   if (p.faceLandmarks) void getFaceLandmarker().catch(() => {});
 }
 
@@ -69,7 +68,7 @@ export async function prepareInput(
   source: Blob,
   effort: Effort,
   seed: number,
-  onStage: (s: string, fraction?: number) => void,
+  onStage: (s: string) => void,
 ): Promise<PipelineInput> {
   const P = PRESETS[effort];
   onStage('Reading photo');
@@ -90,59 +89,38 @@ export async function prepareInput(
     gray[j] = (0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2]) / 255;
   }
 
-  // 1. Background removal first (same model as the Remove BG tool): finds the main subject,
-  //    person or object, including costumes, armour, capes and props that a person
-  //    segmenter misses. Falls back to person segmentation if the GPU model can't run.
-  let subject: Float32Array | null = null;
-  try {
-    subject = await subjectMask(canvas, w, h, onStage);
-  } catch (e) {
-    console.warn('Background remover unavailable, using person segmentation', e);
-  }
-
-  // 2. Person regions (hair / skin / clothes) for the region lines in Fast mode. The portrait
-  //    styles only need the subject mask, so they skip this when it is available.
+  onStage('Loading AI model (first time takes a moment)');
+  const kind = P.regionLines ? 'multiclass' : 'selfie';
+  const segmenter = await getSegmenter(kind);
+  onStage('Finding people');
   const category = new Uint8Array(w * h);
-  const needLabels = !subject || !P.portrait;
-  if (needLabels) {
-    onStage('Loading AI model (first time takes a moment)');
-    const kind = P.regionLines ? 'multiclass' : 'selfie';
-    const segmenter = await getSegmenter(kind);
-    onStage(subject ? 'Finding hair, face and clothes' : 'Finding people');
-    const result = segmenter.segment(canvas);
-    try {
-      const masks = result.confidenceMasks ?? [];
-      if (!masks.length) throw new Error('Segmentation returned no masks');
-      const mw = masks[0].width, mh = masks[0].height;
-      const probs = masks.map((m) => m.getAsFloat32Array());
-      // Nearest-neighbour lookup in case the mask isn't the same size as our canvas.
-      const sx = mw / w, sy = mh / h;
-      for (let y = 0; y < h; y++) {
-        const my = Math.min(mh - 1, Math.floor((y + 0.5) * sy));
-        for (let x = 0; x < w; x++) {
-          const mi = my * mw + Math.min(mw - 1, Math.floor((x + 0.5) * sx));
-          const i = y * w + x;
-          if (kind === 'multiclass') {
-            // class 0 = background; person = background probability below 0.5,
-            // and the region label is the most likely person class (hair/skin/clothes/...)
-            if (probs[0][mi] >= 0.5) continue;
-            let best = 1;
-            for (let k = 2; k < probs.length; k++) if (probs[k][mi] > probs[best][mi]) best = k;
-            category[i] = best;
-          } else {
-            if (probs[0][mi] > 0.5) category[i] = 2;
-          }
+  const result = segmenter.segment(canvas);
+  try {
+    const masks = result.confidenceMasks ?? [];
+    if (!masks.length) throw new Error('Segmentation returned no masks');
+    const mw = masks[0].width, mh = masks[0].height;
+    const probs = masks.map((m) => m.getAsFloat32Array());
+    // Nearest-neighbour lookup in case the mask isn't the same size as our canvas.
+    const sx = mw / w, sy = mh / h;
+    for (let y = 0; y < h; y++) {
+      const my = Math.min(mh - 1, Math.floor((y + 0.5) * sy));
+      for (let x = 0; x < w; x++) {
+        const mi = my * mw + Math.min(mw - 1, Math.floor((x + 0.5) * sx));
+        const i = y * w + x;
+        if (kind === 'multiclass') {
+          // class 0 = background; person = background probability below 0.5,
+          // and the region label is the most likely person class (hair/skin/clothes/...)
+          if (probs[0][mi] >= 0.5) continue;
+          let best = 1;
+          for (let k = 2; k < probs.length; k++) if (probs[k][mi] > probs[best][mi]) best = k;
+          category[i] = best;
+        } else {
+          if (probs[0][mi] > 0.5) category[i] = 2;
         }
       }
-    } finally {
-      result.close();
     }
-  }
-
-  if (subject) {
-    // The subject mask decides what gets drawn. Inside it, keep the person label where there
-    // is one; everything else (objects, armour, props) counts as "clothes", one plain region.
-    for (let i = 0; i < category.length; i++) category[i] = subject[i] >= 0.5 ? category[i] || 4 : 0;
+  } finally {
+    result.close();
   }
 
   let faceLines: number[][] = [];

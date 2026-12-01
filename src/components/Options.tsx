@@ -1,13 +1,5 @@
 import { EFFORT_LABELS, type Effort } from '../engine';
 
-/** What to make: a drawing at one of the efforts, or just the photo with its background removed. */
-export type Mode = Effort | 'removebg';
-
-const MODE_LABELS: Record<Mode, { name: string; hint: string }> = {
-  ...EFFORT_LABELS,
-  removebg: { name: 'Remove BG', hint: 'Transparent PNG · full size' },
-};
-
 interface ChoiceProps<T extends string> {
   label: string;
   value: T;
@@ -37,6 +29,6 @@ export function Choice<T extends string>({ label, value, options, onChange }: Ch
   );
 }
 
-export const ModeChoice = (p: { value: Mode; onChange: (v: Mode) => void }) => (
-  <Choice label="What should I make?" options={MODE_LABELS} {...p} />
+export const EffortChoice = (p: { value: Effort; onChange: (v: Effort) => void }) => (
+  <Choice label="How detailed?" options={EFFORT_LABELS} {...p} />
 );

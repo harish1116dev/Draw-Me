@@ -7,7 +7,6 @@ dist/
 
 # generated on install (copied from node_modules by scripts/copy-wasm.mjs)
 public/mediapipe-wasm/
-public/ort/
 
 # secrets / local env (set these in the Vercel dashboard instead)
 .env
