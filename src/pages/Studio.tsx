@@ -13,7 +13,7 @@ export default function Studio() {
   const [preview, setPreview] = useState<Blob | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
-  const [mode, setMode] = useState<Mode>('medium');
+  const [mode, setMode] = useState<Mode>('perfect');
   const [phase, setPhase] = useState<Phase>('pick');
   const [stage, setStage] = useState('');
   const [fraction, setFraction] = useState<number | null>(null);
