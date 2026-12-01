@@ -10,7 +10,8 @@ interface ChoiceProps<T extends string> {
 export function Choice<T extends string>({ label, value, options, onChange }: ChoiceProps<T>) {
   return (
     <fieldset className="choice">
-      <legend>{label}</legend>
+      {/* The page shows a step title above the choices; the legend stays for screen readers. */}
+      <legend className="sr-only">{label}</legend>
       <div className="chips">
         {(Object.keys(options) as T[]).map((k) => (
           <button
