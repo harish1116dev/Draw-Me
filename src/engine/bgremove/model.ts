@@ -60,6 +60,10 @@ async function savePref(v: string) {
 // Threads need cross-origin isolation (COOP/COEP headers, see vercel.json); without it, one thread.
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)) : 1;
 ort.env.logLevel = 'error';
+// ORT's runtime files are served as-is from public/ort/<version>/ (scripts/copy-wasm.mjs).
+ort.env.wasm.wasmPaths = `/ort/${ort.env.versions.web}/`;
+// Never hang forever if the runtime can't start: fail with an error the user can see.
+ort.env.wasm.initTimeout = 120_000;
 
 export type Progress = (stage: string, fraction?: number) => void;
 

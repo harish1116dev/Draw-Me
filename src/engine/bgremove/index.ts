@@ -18,8 +18,14 @@ function getWorker(): Worker {
   worker.onmessage = (e: MessageEvent<BgResponse>) => {
     const m = e.data;
     const p = pending.get(m.id);
+    if (m.type === 'progress') {
+      // Jobs run one at a time in the worker, and the first one is usually the background
+      // model download started when the photo was picked. Show its progress to everyone
+      // waiting, so the screen never sits on "Reading photo" while 100 MB downloads.
+      for (const q of pending.values()) q.onStage?.(m.stage, m.fraction);
+      return;
+    }
     if (!p) return;
-    if (m.type === 'progress') return p.onStage?.(m.stage, m.fraction);
     pending.delete(m.id);
     if (m.type === 'error') p.reject(Object.assign(new Error(m.message), { unsupported: m.unsupported }));
     else p.resolve(m);
