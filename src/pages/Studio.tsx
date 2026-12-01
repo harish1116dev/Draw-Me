@@ -8,7 +8,10 @@ type Phase = 'pick' | 'working' | 'drawing';
 
 export default function Studio() {
   const [file, setFile] = useState<Blob | null>(null);
+  /** A JPEG copy of the photo: shown on screen and used for drawing (HEIC can't be shown by most browsers). */
+  const [preview, setPreview] = useState<Blob | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
   const [effort, setEffort] = useState<Effort>('perfect');
   const [phase, setPhase] = useState<Phase>('pick');
   const [stage, setStage] = useState('');
@@ -22,13 +25,28 @@ export default function Studio() {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   }, [previewUrl]);
 
-  const onPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const onPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     e.target.value = '';
     if (!f) return;
-    setFile(f);
-    setPreviewUrl(URL.createObjectURL(f));
     setError(null);
+    setFile(null);
+    setPreview(null);
+    setPreviewUrl(null);
+    setOpening(true);
+    try {
+      // Open the photo right away (HEIC, huge photos and EXIF rotation are handled in
+      // lib/decode.ts), so any problem shows up now instead of after pressing the button.
+      const small = await compressImage(f, 1600, 0.9);
+      setFile(f);
+      setPreview(small);
+      setPreviewUrl(URL.createObjectURL(small));
+    } catch (err) {
+      console.error(err);
+      setError(err instanceof Error ? err.message : "Couldn't open this photo.");
+    } finally {
+      setOpening(false);
+    }
   };
 
   const start = async () => {
@@ -37,7 +55,7 @@ export default function Studio() {
     setError(null);
     try {
       setStage('Preparing photo');
-      const photo = await compressImage(file);
+      const photo = await compressImage(preview ?? file);
       // Save in the background; never block or fail the drawing because of the network.
       uploadPhoto(photo, effort).catch((e) => console.warn('upload failed', e));
       const seed = (Math.random() * 2 ** 31) | 0;
@@ -73,6 +91,11 @@ export default function Studio() {
       <div className="photo-pick">
         {previewUrl ? (
           <img src={previewUrl} alt="Your photo" />
+        ) : opening ? (
+          <div className="placeholder">
+            <span className="big">⏳</span>
+            <p>Opening your photo…</p>
+          </div>
         ) : (
           <div className="placeholder">
             <span className="big">🧑‍🎨</span>
@@ -83,8 +106,8 @@ export default function Studio() {
           <button onClick={() => cameraRef.current?.click()}>📷 Take photo</button>
           <button onClick={() => galleryRef.current?.click()}>🖼️ Choose photo</button>
         </div>
-        <input ref={cameraRef} type="file" accept="image/*" capture="user" hidden onChange={onPick} />
-        <input ref={galleryRef} type="file" accept="image/*" hidden onChange={onPick} />
+        <input ref={cameraRef} type="file" accept="image/*,.heic,.heif" capture="user" hidden onChange={onPick} />
+        <input ref={galleryRef} type="file" accept="image/*,.heic,.heif" hidden onChange={onPick} />
       </div>
 
       <EffortChoice value={effort} onChange={setEffort} />
@@ -92,7 +115,7 @@ export default function Studio() {
 
       {error && <p className="error">{error}</p>}
 
-      <button className="primary big-btn" disabled={!file || phase === 'working'} onClick={start}>
+      <button className="primary big-btn" disabled={!file || opening || phase === 'working'} onClick={start}>
         {phase === 'working' ? `${stage}…` : 'Draw me!'}
       </button>
     </section>
