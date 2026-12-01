@@ -84,7 +84,22 @@ async function render({ drawing, liveSeconds, site }: VideoRequest): Promise<Arr
     if (site) {
       ctx.fillStyle = '#b8741a';
       ctx.font = `700 ${Math.round(H * 0.024)}px ${font}`;
-      ctx.fillText(`Draw yours → ${site}`, W / 2, H - padBottom * 0.67);
+      ctx.fillText('Draw yours 👇', W / 2, H - padBottom * 0.67);
+      // Shown as a classic web link (https://, blue, underlined): viewers recognise that as an
+      // address to visit, while a bare "name.vercel.app" didn't read as a website to many.
+      const url = `https://${site}`;
+      let size = Math.round(H * 0.025);
+      ctx.font = `600 ${size}px ${font}`;
+      const maxW = W * 0.9;
+      if (ctx.measureText(url).width > maxW) {
+        size = Math.floor((size * maxW) / ctx.measureText(url).width);
+        ctx.font = `600 ${size}px ${font}`;
+      }
+      const y = H - padBottom * 0.52;
+      const tw = ctx.measureText(url).width;
+      ctx.fillStyle = '#1a5fd6';
+      ctx.fillText(url, W / 2, y);
+      ctx.fillRect(W / 2 - tw / 2, y + size * 0.16, tw, Math.max(2, size * 0.075));
     }
   };
 
