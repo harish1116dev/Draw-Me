@@ -5,7 +5,7 @@ export type { Drawing, Effort } from './types';
 export { PRESETS, EFFORT_LABELS } from './presets';
 export { warmUp } from './segment';
 export { Pen, PAPER } from './pen';
-export { renderVideo } from './video';
+export { renderVideo, STORY_SHARE_SECONDS, SAVED_VIDEO_SECONDS } from './video';
 
 /** Photo -> ordered pen strokes. Segmentation runs on the main thread (GPU), the rest in a worker. */
 export async function makeDrawing(

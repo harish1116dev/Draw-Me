@@ -3,13 +3,13 @@ import { gaussianBlur, morph, removeSmallComponents, rng, thin } from './raster'
 import { cleanLines, orderLines, traceSkeleton } from './vector';
 import { hatch } from './hatch';
 import { buildPortrait } from './portrait';
-import { faceFirst } from './faceFirst';
+import { artistOrder } from './artistOrder';
 import type { Drawing, PipelineInput, Stroke, StrokeKind } from './types';
 
 /** Pure function: pixels in, ordered pen strokes out. Runs inside a Web Worker. */
 export function buildDrawing(input: PipelineInput, progress: (stage: string) => void = () => {}): Drawing {
-  // People and characters are drawn starting from their face.
-  return faceFirst(buildStrokes(input, progress), input.faces);
+  // Draw in an artist's order (face first, big shapes, light-to-dark shading, details last).
+  return artistOrder(buildStrokes(input, progress), input.faces);
 }
 
 function buildStrokes(input: PipelineInput, progress: (stage: string) => void): Drawing {

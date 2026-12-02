@@ -17,6 +17,20 @@ const KIND_STYLE: Record<StrokeKind, { width: number; alpha: number }> = {
   tone: { width: 1.5, alpha: 0.15 },
 };
 
+/**
+ * Relative time per pixel of ink: a hand slows down for contours and features and moves
+ * quickly through shading strokes.
+ */
+const KIND_PACE: Record<StrokeKind, number> = {
+  outline: 1.6,
+  region: 1.6,
+  face: 2,
+  detail: 1.6,
+  ink: 1.6,
+  shade: 1,
+  tone: 1,
+};
+
 /** Graphite grain: ink-coloured noise used as the stroke "colour", so lines look like pencil on paper. */
 function graphitePattern(ctx: Ctx2D): CanvasPattern | string {
   const size = 96;
@@ -63,8 +77,11 @@ export class Plotter {
     let total = 0;
     for (const s of drawing.strokes) {
       const l: number[] = [];
+      // Broad light shading strokes are quick sweeps; fine dark ones are slower and careful.
+      const pace = s.kind === 'tone' && s.w !== undefined ? Math.min(1.2, Math.max(0.55, 1.4 - 0.25 * s.w)) : KIND_PACE[s.kind];
       for (let i = 2; i < s.pts.length; i += 2) {
-        const d = Math.hypot(s.pts[i] - s.pts[i - 2], s.pts[i + 1] - s.pts[i - 1]);
+        // Lengths are in "time units", so slow strokes take longer to draw.
+        const d = Math.hypot(s.pts[i] - s.pts[i - 2], s.pts[i + 1] - s.pts[i - 1]) * pace;
         l.push(d);
         total += d;
       }
@@ -88,7 +105,7 @@ export class Plotter {
     return this.total ? Math.min(1, this.done / this.total) : 1;
   }
 
-  /** Move the pen forward by `budget` image-pixels of ink. */
+  /** Move the pen forward by `budget` units of drawing time (image px × the stroke kind's pace). */
   advance(budget: number) {
     const { strokes } = this.drawing;
     const k = this.scale;

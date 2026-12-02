@@ -6,12 +6,20 @@ export interface VideoJob {
   cancel: () => void;
 }
 
-/** Render the drawing animation to a vertical MP4 (< 60 s) in a background worker. */
+/**
+ * Instagram keeps only the first 15 s of a video shared into a Story from another app, so the
+ * shared video must finish drawing inside that. The saved video can use a Story's full minute.
+ */
+export const STORY_SHARE_SECONDS = 14.5;
+export const SAVED_VIDEO_SECONDS = 57.5;
+
+/** Render the drawing animation to a vertical MP4 of at most `maxSeconds` in a background worker. */
 export function renderVideo(
   drawing: Drawing,
   liveSeconds: number,
   site: string,
   onProgress: (p: number) => void,
+  maxSeconds = SAVED_VIDEO_SECONDS,
 ): VideoJob {
   const worker = new Worker(new URL('./videoWorker.ts', import.meta.url), { type: 'module' });
   const promise = new Promise<Blob>((resolve, reject) => {
@@ -31,7 +39,7 @@ export function renderVideo(
       worker.terminate();
     };
   });
-  const req: VideoRequest = { drawing, liveSeconds, site };
+  const req: VideoRequest = { drawing, liveSeconds, site, maxSeconds };
   worker.postMessage(req);
   return { promise, cancel: () => worker.terminate() };
 }

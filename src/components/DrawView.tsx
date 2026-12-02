@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pen, renderVideo, type Drawing } from '../engine';
+import { Pen, renderVideo, STORY_SHARE_SECONDS, type Drawing } from '../engine';
 import { inAppName, siteHost, siteUrl } from '../lib/inapp';
 
 const SPEEDS = [1, 1.5, 2]; // max 2x, and no skipping
@@ -24,7 +24,10 @@ export default function DrawView({ drawing, durationSec }: Props) {
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [finished, setFinished] = useState(false);
+  /** ~15 s video for "Share to Instagram" (Instagram cuts shared videos at 15 s). */
   const [video, setVideo] = useState<VideoState>({ status: 'rendering', progress: 0 });
+  /** ~1 min video for "Save video" (a Story posted from the gallery can be a full minute). */
+  const [longVideo, setLongVideo] = useState<VideoState>({ status: 'rendering', progress: 0 });
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [tip, setTip] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -71,24 +74,42 @@ export default function DrawView({ drawing, durationSec }: Props) {
     return () => pen.stop();
   }, [drawing, durationSec]);
 
-  // Story video, rendered in the background while the user watches.
+  // Videos, rendered in the background while the user watches: the short Story video first
+  // (needed for the main button), then the one-minute version for saving.
   useEffect(() => {
     setVideo({ status: 'rendering', progress: 0 });
-    const job = renderVideo(drawing, durationSec, siteHost, (p) => setVideo({ status: 'rendering', progress: p }));
-    let url: string | null = null;
-    job.promise
-      .then((blob) => {
-        const file = new File([blob], 'draw-me.mp4', { type: 'video/mp4' });
-        url = URL.createObjectURL(file);
-        setVideo({ status: 'ready', file, url });
-      })
-      .catch((e: Error & { unsupported?: boolean }) => {
-        console.warn('video render failed', e);
-        setVideo({ status: e.unsupported ? 'unsupported' : 'error' });
-      });
+    setLongVideo({ status: 'rendering', progress: 0 });
+    let job: { cancel: () => void } | null = null;
+    let cancelled = false;
+    const urls: string[] = [];
+    const make = (maxSeconds: number | undefined, set: (v: VideoState) => void) => {
+      const j = renderVideo(drawing, durationSec, siteHost, (p) => set({ status: 'rendering', progress: p }), maxSeconds);
+      job = j;
+      return j.promise.then(
+        (blob) => {
+          const file = new File([blob], 'draw-me.mp4', { type: 'video/mp4' });
+          const url = URL.createObjectURL(file);
+          urls.push(url);
+          set({ status: 'ready', file, url });
+          return true;
+        },
+        (e: Error & { unsupported?: boolean }) => {
+          if (cancelled) return false;
+          console.warn('video render failed', e);
+          set({ status: e.unsupported ? 'unsupported' : 'error' });
+          return false;
+        },
+      );
+    };
+    void make(STORY_SHARE_SECONDS, setVideo).then((ok) => {
+      if (cancelled) return;
+      if (ok) void make(undefined, setLongVideo);
+      else setLongVideo({ status: 'error' });
+    });
     return () => {
-      job.cancel();
-      if (url) URL.revokeObjectURL(url);
+      cancelled = true;
+      job?.cancel();
+      for (const u of urls) URL.revokeObjectURL(u);
     };
   }, [drawing, durationSec]);
 
@@ -131,6 +152,8 @@ export default function DrawView({ drawing, durationSec }: Props) {
     setTip(null);
     const file = video.status === 'ready' ? video.file : pictureRef.current;
     if (!file) return;
+    // Saved (not shared) files are posted from the gallery, where a Story can be a full minute.
+    const saveFile = longVideo.status === 'ready' ? longVideo.file : file;
     if (inAppName && !canShare(file)) {
       // In-app browsers can't download files either, so don't pretend it was saved.
       setShareMsg(`${inAppName}'s browser can't share or save videos. Open Draw Me in your browser (see the top of the page) and draw again.`);
@@ -138,17 +161,17 @@ export default function DrawView({ drawing, durationSec }: Props) {
       return;
     }
     if (!canShare(file)) {
-      download(URL.createObjectURL(file), file.name);
+      download(URL.createObjectURL(saveFile), saveFile.name);
       setShareMsg('Saved to your phone. Open Instagram → Your story → pick it from your gallery.');
       return;
     }
     try {
       // Files only: adding text/title makes Instagram ignore the video on some phones.
       await navigator.share({ files: [file] });
-      setTip('In Instagram, add a Link sticker and paste the link so friends can tap through to Draw Me. (Use “Copy link” below.)');
+      setTip('In Instagram, add a Link sticker and paste the link so friends can tap through to Draw Me. (Use “Copy link” below.) Want the slower 1-minute version? Tap “Save video” and add it to your Story from your gallery.');
     } catch (e) {
       if ((e as Error).name === 'AbortError') return; // user closed the share sheet
-      download(URL.createObjectURL(file), file.name);
+      download(URL.createObjectURL(saveFile), saveFile.name);
       setShareMsg('Sharing didn’t open, so it’s saved instead. Open Instagram → Your story → pick it from your gallery.');
     }
   };
@@ -176,8 +199,15 @@ export default function DrawView({ drawing, durationSec }: Props) {
               : 'Share to Instagram Story'}
           </button>
           <div className="controls">
-            {!inAppName && video.status === 'ready' && (
-              <button onClick={() => download(video.url, 'draw-me.mp4')}>
+            {!inAppName && longVideo.status === 'rendering' && video.status === 'ready' && (
+              <button disabled>⏳ Making 1-min video… {Math.round(longVideo.progress * 100)}%</button>
+            )}
+            {!inAppName && (longVideo.status === 'ready' || video.status === 'ready') && longVideo.status !== 'rendering' && (
+              <button
+                onClick={() =>
+                  longVideo.status === 'ready' ? download(longVideo.url, 'draw-me.mp4') : video.status === 'ready' && download(video.url, 'draw-me.mp4')
+                }
+              >
                 ⬇ Save video
               </button>
             )}

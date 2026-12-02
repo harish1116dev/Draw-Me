@@ -16,6 +16,8 @@ export interface VideoRequest {
   liveSeconds: number;
   /** Site address printed under the caption, e.g. "drawme.vercel.app". */
   site: string;
+  /** Total video length cap, seconds (intro + drawing + finished hold). */
+  maxSeconds: number;
 }
 
 export type VideoMessage =
@@ -24,9 +26,7 @@ export type VideoMessage =
   | { type: 'error'; message: string; unsupported?: boolean };
 
 const FPS = 30;
-const MAX_DRAW_SECONDS = 54; // + intro + outro hold stays under 60 s for Stories/Reels
 const INTRO = 0.5;
-const OUTRO = 3;
 
 const post = (m: VideoMessage, transfer: Transferable[] = []) =>
   (self as unknown as DedicatedWorkerGlobalScope).postMessage(m, transfer);
@@ -41,7 +41,7 @@ self.onmessage = async (e: MessageEvent<VideoRequest>) => {
   }
 };
 
-async function render({ drawing, liveSeconds, site }: VideoRequest): Promise<ArrayBuffer> {
+async function render({ drawing, liveSeconds, site, maxSeconds }: VideoRequest): Promise<ArrayBuffer> {
   if (typeof OffscreenCanvas === 'undefined' || typeof VideoEncoder === 'undefined') throw new Error('unsupported');
 
   // Vertical 9:16 for Stories/Reels; fall back to 720p if the device can't encode 1080p.
@@ -109,7 +109,9 @@ async function render({ drawing, liveSeconds, site }: VideoRequest): Promise<Arr
   output.addVideoTrack(source, { frameRate: FPS });
   await output.start();
 
-  const drawSeconds = Math.min(liveSeconds, MAX_DRAW_SECONDS);
+  // Short videos hold the finished picture a bit less, so more of the time goes to drawing.
+  const OUTRO = maxSeconds <= 20 ? 2 : 3;
+  const drawSeconds = Math.min(liveSeconds, maxSeconds - INTRO - OUTRO);
   const frames = Math.max(1, Math.round(drawSeconds * FPS));
   const perFrame = plot.total / frames;
   let t = 0;
