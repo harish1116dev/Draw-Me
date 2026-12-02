@@ -75,7 +75,7 @@ button.danger { color: var(--danger); }
 
 .choice { border: none; margin: 0; padding: 0; }
 .choice legend { font-weight: 600; margin-bottom: 8px; font-size: 0.95rem; }
-.chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.chips { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .chip { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 10px 12px; }
 .chip small { color: var(--muted); font-size: 0.75rem; line-height: 1.2; }
 .chip.active { border-color: var(--accent); background: #fdf1dc; box-shadow: 0 0 0 1px var(--accent) inset; }

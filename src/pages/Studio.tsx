@@ -141,7 +141,7 @@ export default function Studio() {
               🧑‍🎨
             </span>
             <strong>Choose a photo to sketch</strong>
-            <small>People, pets, costumes or objects. I'll draw it stroke by stroke.</small>
+            <small>People, pets, costumes, objects or a whole scene. I'll draw it stroke by stroke.</small>
             <small className="drop-hint">or drop a photo here</small>
           </button>
         )}

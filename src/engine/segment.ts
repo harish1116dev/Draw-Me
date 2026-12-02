@@ -60,6 +60,11 @@ function getFaceLandmarker() {
 /** Start downloading models in the background so the first drawing starts faster. */
 export function warmUp(effort: Effort) {
   const p = PRESETS[effort];
+  if (p.fullFrame) {
+    // The whole photo gets drawn; only faces are looked for (to start the drawing there).
+    void getFaceLandmarker().catch(() => {});
+    return;
+  }
   void getSegmenter(p.regionLines ? 'multiclass' : 'selfie').catch(() => {});
   if (p.faceLandmarks) void getFaceLandmarker().catch(() => {});
   warmUpSalient();
@@ -89,6 +94,18 @@ export async function prepareInput(
   const gray = new Float32Array(w * h);
   for (let i = 0, j = 0; j < gray.length; i += 4, j++) {
     gray[j] = (0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2]) / 255;
+  }
+
+  // Full photo: every pixel gets drawn; just find faces so the drawing can start there.
+  if (P.fullFrame) {
+    onStage('Looking for faces');
+    let faces: number[][] = [];
+    try {
+      faces = biggestFirst(landmarkBoxes((await getFaceLandmarker()).detect(canvas).faceLandmarks, w, h));
+    } catch (e) {
+      console.warn('Face detection unavailable', e);
+    }
+    return { width: w, height: h, gray, category: new Uint8Array(w * h), faceLines: [], faces, effort, seed };
   }
 
   // Subject detector (any subject: costumes, props, objects) runs in its own worker while
@@ -129,23 +146,116 @@ export async function prepareInput(
     result.close();
   }
 
+  let personPx = 0;
+  for (let i = 0; i < category.length; i++) if (category[i]) personPx++;
+  const hasPerson = personPx > category.length * 0.01;
+
   onStage('Finding the subject');
   const subject = await subjectPromise;
   if (subject) addSubject(category, subject, w, h);
 
   let faceLines: number[][] = [];
+  let faces: number[][] = [];
   if (P.faceLandmarks) {
     onStage('Looking at faces');
     try {
       const fl = await getFaceLandmarker();
-      const faces = fl.detect(canvas).faceLandmarks;
-      faceLines = faces.flatMap((lm) => facePolylines(lm, w, h, effort === 'perfect'));
+      const found = fl.detect(canvas).faceLandmarks;
+      faceLines = found.flatMap((lm) => facePolylines(lm, w, h, effort === 'perfect'));
+      faces = landmarkBoxes(found, w, h);
     } catch (e) {
       console.warn('Face landmarks unavailable', e);
     }
+  } else {
+    faces = faceSkinBoxes(category, w, h);
   }
+  // Only faces that belong to the drawn subject (not dropped passers-by).
+  faces = faces.filter((b) => category[Math.round((b[1] + b[3]) / 2) * w + Math.round((b[0] + b[2]) / 2)] > 0);
+  // Masked / helmeted characters have no visible face: start at the top of the person (the head).
+  if (!faces.length && hasPerson) faces = headFromMask(category, w, h);
 
-  return { width: w, height: h, gray, category, faceLines, effort, seed };
+  return { width: w, height: h, gray, category, faceLines, faces: biggestFirst(faces), effort, seed };
+}
+
+/** Grow a face box to cover the whole head (hair, ears, chin) and clamp it to the image. */
+function growBox(x0: number, y0: number, x1: number, y1: number, side: number, top: number, bottom: number, w: number, h: number) {
+  const bw = x1 - x0, bh = y1 - y0;
+  return [Math.max(0, x0 - bw * side), Math.max(0, y0 - bh * top), Math.min(w - 1, x1 + bw * side), Math.min(h - 1, y1 + bh * bottom)];
+}
+
+function landmarkBoxes(found: NormalizedLandmark[][], w: number, h: number): number[][] {
+  return found.map((lm) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of lm) {
+      x0 = Math.min(x0, p.x * w);
+      x1 = Math.max(x1, p.x * w);
+      y0 = Math.min(y0, p.y * h);
+      y1 = Math.max(y1, p.y * h);
+    }
+    return growBox(x0, y0, x1, y1, 0.15, 0.35, 0.08, w, h);
+  });
+}
+
+/** Faces from the segmenter's "face skin" class (category 3): one box per patch. */
+function faceSkinBoxes(category: Uint8Array, w: number, h: number): number[][] {
+  const N = w * h;
+  const seen = new Uint8Array(N);
+  const stack: number[] = [];
+  const boxes: number[][] = [];
+  for (let s0 = 0; s0 < N; s0++) {
+    if (category[s0] !== 3 || seen[s0]) continue;
+    seen[s0] = 1;
+    stack.push(s0);
+    let area = 0, x0 = w, y0 = h, x1 = 0, y1 = 0;
+    while (stack.length) {
+      const i = stack.pop()!;
+      area++;
+      const x = i % w, y = (i - x) / w;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+      const visit = (j: number) => {
+        if (category[j] === 3 && !seen[j]) {
+          seen[j] = 1;
+          stack.push(j);
+        }
+      };
+      if (x > 0) visit(i - 1);
+      if (x < w - 1) visit(i + 1);
+      if (y > 0) visit(i - w);
+      if (y < h - 1) visit(i + w);
+    }
+    if (area >= Math.max(100, N * 0.001)) boxes.push(growBox(x0, y0, x1, y1, 0.25, 0.5, 0.12, w, h));
+  }
+  return boxes;
+}
+
+/** No face found: guess the head as the top part of the subject. */
+function headFromMask(category: Uint8Array, w: number, h: number): number[][] {
+  let top = -1, bottom = -1;
+  for (let y = 0; y < h && top < 0; y++) for (let x = 0; x < w; x++) if (category[y * w + x]) { top = y; break; }
+  for (let y = h - 1; y >= 0 && bottom < 0; y--) for (let x = 0; x < w; x++) if (category[y * w + x]) { bottom = y; break; }
+  if (top < 0) return [];
+  const band = Math.max(4, Math.round((bottom - top) * 0.12));
+  let x0 = w, x1 = -1;
+  for (let y = top; y < Math.min(h, top + band); y++) {
+    for (let x = 0; x < w; x++) {
+      if (!category[y * w + x]) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+    }
+  }
+  if (x1 < x0) return [];
+  const hw = x1 - x0;
+  return [[Math.max(0, x0 - hw * 0.1), top, Math.min(w - 1, x1 + hw * 0.1), Math.min(h - 1, top + Math.max(band, hw * 1.3))]];
+}
+
+/** Biggest face first; drop tiny far-away faces and keep at most 6. */
+function biggestFirst(boxes: number[][]): number[][] {
+  const area = (b: number[]) => (b[2] - b[0]) * (b[3] - b[1]);
+  const sorted = [...boxes].sort((a, b) => area(b) - area(a));
+  return sorted.filter((b) => area(b) >= area(sorted[0]) * 0.15).slice(0, 6);
 }
 
 // Landmark index chains for the nose, which MediaPipe doesn't export as a constant.

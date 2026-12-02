@@ -1,4 +1,4 @@
-export type Effort = 'fast' | 'medium' | 'perfect';
+export type Effort = 'fast' | 'medium' | 'perfect' | 'full';
 
 export type StrokeKind = 'outline' | 'region' | 'face' | 'detail' | 'shade' | 'tone' | 'ink';
 
@@ -27,6 +27,8 @@ export interface PipelineInput {
   category: Uint8Array;
   /** Face feature polylines in pixel coords (flat arrays). */
   faceLines: number[][];
+  /** Head areas [x0, y0, x1, y1], biggest first; the drawing starts there. Empty = no person. */
+  faces: number[][];
   effort: Effort;
   seed: number;
 }

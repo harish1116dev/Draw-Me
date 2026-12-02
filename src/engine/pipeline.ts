@@ -1,16 +1,25 @@
-import { PRESETS } from './presets';
+import { PRESETS, type Preset } from './presets';
 import { gaussianBlur, morph, removeSmallComponents, rng, thin } from './raster';
 import { cleanLines, orderLines, traceSkeleton } from './vector';
 import { hatch } from './hatch';
 import { buildPortrait } from './portrait';
+import { faceFirst } from './faceFirst';
 import type { Drawing, PipelineInput, Stroke, StrokeKind } from './types';
 
 /** Pure function: pixels in, ordered pen strokes out. Runs inside a Web Worker. */
 export function buildDrawing(input: PipelineInput, progress: (stage: string) => void = () => {}): Drawing {
+  // People and characters are drawn starting from their face.
+  return faceFirst(buildStrokes(input, progress), input.faces);
+}
+
+function buildStrokes(input: PipelineInput, progress: (stage: string) => void): Drawing {
   const { width: w, height: h, gray, category, faceLines, effort, seed } = input;
   const P = PRESETS[effort];
   const rand = rng(seed);
   const N = w * h;
+
+  // Full photo: the whole frame is the subject, background and all.
+  if (P.fullFrame) return buildFullPhoto(gray, w, h, P, rand, progress);
 
   // ---- 1. Person mask ------------------------------------------------------
   progress('Outlining the subject');
@@ -117,6 +126,31 @@ export function buildDrawing(input: PipelineInput, progress: (stage: string) => 
 
   progress('Ready');
   return { width: w, height: h, strokes };
+}
+
+/** Draw the entire photo: every pixel is "subject", contrast is stretched over the whole picture. */
+function buildFullPhoto(
+  gray: Float32Array,
+  w: number,
+  h: number,
+  P: Preset,
+  rand: () => number,
+  progress: (stage: string) => void,
+): Drawing {
+  const N = w * h;
+  progress('Studying the whole picture');
+  const mask = new Uint8Array(N).fill(1);
+  const inner = morph(mask, w, h, 2, false); // keeps ink lines off the photo's frame
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < N; i++) hist[Math.min(255, (gray[i] * 255) | 0)]++;
+  const lo = percentile(hist, N, 0.01) / 255;
+  const hi = percentile(hist, N, 0.99) / 255;
+  const range = Math.max(0.05, hi - lo);
+  const tone = new Float32Array(N);
+  for (let i = 0; i < N; i++) tone[i] = clamp01((gray[i] - lo) / range);
+  const drawing = buildPortrait({ w, h, mask, inner, tone, outline: [], P, rand, progress });
+  progress('Ready');
+  return drawing;
 }
 
 function percentile(hist: Uint32Array, total: number, p: number): number {
